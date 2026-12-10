@@ -16,6 +16,9 @@ export const qrRecordsQueryOptions = queryOptions({
     if (error) throw error;
     return data as QrRecord[];
   },
+  refetchOnWindowFocus: true,
+  refetchInterval: 10_000,
+  refetchIntervalInBackground: false,
 });
 
 export type QrStatus = "active" | "inactive" | "awaiting";

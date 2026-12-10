@@ -82,15 +82,25 @@ function CardDesignsPage() {
     const invalid = validateDestinationUrl(url);
     if (invalid) { setError(invalid); return; }
     setBusy(true);
-    const { error } = await supabase.from("qr_records").update({ destination_url: sanitizeDestination(url), client_name: name.trim() || cardDesigns[design].name }).eq("id", editing.id);
+    const { data, error } = await supabase
+      .from("qr_records")
+      .update({ destination_url: sanitizeDestination(url), client_name: name.trim() || cardDesigns[design].name })
+      .eq("id", editing.id)
+      .select("*")
+      .maybeSingle();
     setBusy(false);
-    if (error) { setError("Could not save the card."); return; }
+    if (error || !data) { setError(error?.message || "Could not save the card. Check database permissions."); return; }
     setEditing(null); await refresh(); toast.success("Card updated");
   }
 
   async function toggle(record: QrRecord) {
-    const { error } = await supabase.from("qr_records").update({ is_active: !record.is_active }).eq("id", record.id);
-    if (error) toast.error("Could not update card status."); else await refresh();
+    const { data, error } = await supabase
+      .from("qr_records")
+      .update({ is_active: !record.is_active })
+      .eq("id", record.id)
+      .select("*")
+      .maybeSingle();
+    if (error || !data) toast.error(error?.message || "Could not update card status."); else await refresh();
   }
 
   async function handleLogout() {
@@ -141,8 +151,9 @@ function CardDesignsPage() {
       <div className="designs-grid grid grid-cols-1 gap-8 md:grid-cols-2 xl:grid-cols-3">
         {records.map((record) => <div key={record.id} className="design-print-slot min-w-0">
           <div className="design-preview"><div ref={(el) => { refs.current[record.qr_code] = el; }}><DesignCard design={design} code={record.qr_code} url={permanentUrl(record.qr_code)} /></div></div>
-          <div className="no-print mt-3"><div className="flex items-center justify-between gap-2"><span className="font-mono text-xs font-bold">{record.qr_code}</span><span className="text-xs text-muted-foreground">{statusOf(record) === "awaiting" ? "Awaiting link" : record.is_active ? "Active" : "Inactive"}</span></div>
+          <div className="no-print mt-3"><div className="flex items-center justify-between gap-2"><span className="font-mono text-xs font-bold">{record.qr_code}</span><span className="text-xs text-muted-foreground">{statusOf(record) === "awaiting" ? "Awaiting link" : record.is_active ? "Active" : "Inactive"} · {record.scan_count} scans</span></div>
             <p className="mt-1 truncate text-sm text-muted-foreground" title={record.destination_url ?? undefined}>{record.destination_url || record.client_name}</p>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">Last scanned: {record.last_scanned_at ? new Date(record.last_scanned_at).toLocaleString() : "Never"}</p>
             <div className="mt-3 flex gap-2"><Button variant="outline" size="sm" onClick={() => { setEditing(record); setUrl(record.destination_url ?? ""); setName(record.client_name); setError(null); }}><Edit />Edit</Button><Button variant="outline" size="sm" disabled={busy} onClick={() => download(record)}><Download />PNG</Button><Button variant="outline" size="icon" title={record.is_active ? "Disable card" : "Enable card"} aria-label={`${record.is_active ? "Disable" : "Enable"} ${record.qr_code}`} onClick={() => toggle(record)}><Power /></Button></div>
              <div className="mt-4"><CardExportControls code={record.qr_code} getCard={() => {
                const card = refs.current[record.qr_code]?.firstElementChild;

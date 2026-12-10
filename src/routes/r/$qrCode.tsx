@@ -2,7 +2,12 @@ import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 import appCss from "../../styles.css?url";
-import { activationLinkSchema, activationPage, scanState } from "@/lib/qr-activation";
+import {
+  activationLinkSchema,
+  activationPage,
+  scanState,
+  verifyActivationPasskey,
+} from "@/lib/qr-activation";
 
 /**
  * Public scan endpoint: /r/GREV-001 … /r/GREV-010
@@ -117,9 +122,12 @@ export const Route = createFileRoute("/r/$qrCode")({
 
         // Count the scan (best-effort; a failed count must not block the redirect).
         try {
-          await supabasePublic.rpc("record_scan", { _qr_code: qrCode });
-        } catch {
-          // ignore
+          const { error: scanError } = await supabasePublic.rpc("record_scan", { _qr_code: qrCode });
+          if (scanError) {
+            console.error(`[QR scan] Failed to record scan for ${qrCode}:`, scanError.message);
+          }
+        } catch (err) {
+          console.error(`[QR scan] Unexpected error recording scan for ${qrCode}:`, err);
         }
 
         if (scanState(data) === "activation") {
@@ -151,7 +159,7 @@ export const Route = createFileRoute("/r/$qrCode")({
         });
       },
       POST: async ({ request, params }) => {
-        const qrCode = params.qrCode.trim().toUpperCase();
+        const qrCode = decodeURIComponent(params.qrCode).trim().toUpperCase();
         // This flow is intentionally public. Only blank cards may be activated,
         // and the conditional UPDATE prevents overwriting a concurrent activation.
         // Compare browser fetch metadata rather than the proxy's internal URL:
@@ -163,14 +171,25 @@ export const Route = createFileRoute("/r/$qrCode")({
           return activationPage(qrCode, appCss, "This link is too long.", "", 413);
         }
         let value: unknown;
+        let passkeyValue: unknown;
         try {
-          value = (await request.formData()).get("destination");
+          const formData = await request.formData();
+          value = formData.get("destination");
+          passkeyValue = formData.get("passkey");
         } catch {
           return activationPage(qrCode, appCss, "Please enter a valid website link.", "", 400);
         }
+        const safeValue = typeof value === "string" ? value.slice(0, 4096) : "";
+        const expectedPasskey = process.env["ACTIVATION_PASSKEY"] || "798999";
+        if (typeof passkeyValue !== "string" || !passkeyValue.trim()) {
+          return activationPage(qrCode, appCss, "Enter the owner passkey to activate this card.", safeValue, 401);
+        }
+        if (!verifyActivationPasskey(passkeyValue, expectedPasskey)) {
+          return activationPage(qrCode, appCss, "Invalid owner passkey. Only the main owner can activate this card.", safeValue, 401);
+        }
         const parsed = activationLinkSchema.safeParse(value);
         if (!parsed.success) {
-          return activationPage(qrCode, appCss, parsed.error.issues[0]?.message ?? "Enter a valid link.", typeof value === "string" ? value.slice(0, 4096) : "", 400);
+          return activationPage(qrCode, appCss, parsed.error.issues[0]?.message ?? "Enter a valid link.", safeValue, 400);
         }
         const supabasePublic = getPublicClient();
         const { data, error } = await supabasePublic.from("qr_records")
@@ -180,6 +199,7 @@ export const Route = createFileRoute("/r/$qrCode")({
           .select("qr_code")
           .maybeSingle();
         if (error) {
+          console.error(`[QR activation] Failed to save destination for ${qrCode}:`, error.message);
           return activationPage(qrCode, appCss, "Activation could not be saved. Please try again.", parsed.data, 503);
         }
         if (!data) {

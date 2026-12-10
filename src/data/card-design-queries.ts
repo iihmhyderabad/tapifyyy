@@ -9,4 +9,7 @@ export const designRecordsQueryOptions = (design: CardDesign) => queryOptions({
     if (error) throw error;
     return data;
   },
+  refetchOnWindowFocus: true,
+  refetchInterval: 10_000,
+  refetchIntervalInBackground: false,
 });

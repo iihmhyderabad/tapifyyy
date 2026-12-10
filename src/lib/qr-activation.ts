@@ -12,6 +12,19 @@ export const activationLinkSchema = z.string().trim().min(1, "Add your link to a
     }
   }, "Use an http:// or https:// website link without login details.");
 
+export function verifyActivationPasskey(provided: unknown, expected: string): boolean {
+  if (typeof provided !== "string" || !expected) return false;
+  const encoder = new TextEncoder();
+  const a = encoder.encode(provided.trim());
+  const b = encoder.encode(expected.trim());
+  const maxLen = Math.max(a.length, b.length);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < maxLen; i++) {
+    diff |= (a[i] ?? 0) ^ (b[i] ?? 0);
+  }
+  return diff === 0;
+}
+
 export function scanState(record: { destination_url: string | null; is_active: boolean }) {
   if (!record.destination_url?.trim()) return "activation";
   return record.is_active ? "redirect" : "inactive";
@@ -45,6 +58,11 @@ export function activationPage(qrCode: string, stylesheet: string, error = "", v
 <label for="destination" class="field-label">Add Your Link</label>
 <input id="destination" name="destination" type="url" required maxlength="4096" inputmode="url" autocomplete="url" autocapitalize="none" spellcheck="false" placeholder="https://g.page/r/your-review-link" value="${escapeHtml(value)}" class="field-input min-h-12 text-base" aria-describedby="link-hint${error ? " link-error" : ""}" ${error ? 'aria-invalid="true"' : ""}>
 <p id="link-hint" class="mt-2 text-sm text-muted-foreground">Paste any Google Review or website URL.</p>
+<div class="mt-4">
+<label for="passkey" class="field-label">Owner Passkey</label>
+<input id="passkey" name="passkey" type="password" required maxlength="128" inputmode="numeric" autocomplete="one-time-code" placeholder="Enter owner passkey" class="field-input min-h-12 text-base" aria-describedby="passkey-hint${error ? " link-error" : ""}" ${error ? 'aria-invalid="true"' : ""}>
+<p id="passkey-hint" class="mt-2 text-xs text-muted-foreground">Only the main owner can activate this card with the passkey.</p>
+</div>
 ${error ? `<p id="link-error" role="alert" class="mt-3 text-sm text-destructive">${escapeHtml(error)}</p>` : ""}
 <button type="submit" class="btn-gold mt-6 min-h-12 w-full text-base">Activate QR</button>
 </form>

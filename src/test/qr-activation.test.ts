@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { activationLinkSchema, scanState } from "@/lib/qr-activation";
+import {
+  activationLinkSchema,
+  activationPage,
+  scanState,
+  verifyActivationPasskey,
+} from "@/lib/qr-activation";
 
 describe("Direct card activation", () => {
   it("opens activation for a blank card, including an unactivated disabled card", () => {
@@ -21,5 +26,18 @@ describe("Direct card activation", () => {
     for (const value of ["", "example", "javascript:alert(1)", "ftp://example.com", "https://user:pass@example.com"]) {
       expect(activationLinkSchema.safeParse(value).success).toBe(false);
     }
+  });
+  it("authenticates activation passkey using constant-time matching", () => {
+    expect(verifyActivationPasskey("798999", "798999")).toBe(true);
+    expect(verifyActivationPasskey(" 798999 ", "798999")).toBe(true);
+    expect(verifyActivationPasskey("798998", "798999")).toBe(false);
+    expect(verifyActivationPasskey("", "798999")).toBe(false);
+    expect(verifyActivationPasskey(null, "798999")).toBe(false);
+  });
+  it("renders owner passkey input on the activation page", async () => {
+    const res = activationPage("GREV-001", "/styles.css");
+    const html = await res.text();
+    expect(html).toContain('name="passkey"');
+    expect(html).toContain('type="password"');
   });
 });

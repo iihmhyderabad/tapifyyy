@@ -189,6 +189,25 @@ grant execute on function public.has_role(uuid, text) to authenticated;
 grant execute on function public.has_permission(uuid, text) to authenticated;
 
 -- =========================================================
+-- 6b. Enable Supabase Realtime for qr_records
+-- =========================================================
+alter table public.qr_records replica identity full;
+
+do $$
+begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime')
+     and not exists (
+       select 1
+       from pg_publication_tables
+       where pubname = 'supabase_realtime'
+         and schemaname = 'public'
+         and tablename = 'qr_records'
+     ) then
+    alter publication supabase_realtime add table public.qr_records;
+  end if;
+end $$;
+
+-- =========================================================
 -- 7. Seed Records (500 cards each)
 -- =========================================================
 -- Seed 500 permanent Google Review QR cards (GREV-001 to GREV-500)

@@ -143,8 +143,13 @@ function DashboardPage() {
   const [editUrl, setEditUrl] = useState("");
   const [editError, setEditError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [previewing, setPreviewing] = useState<QrRecord | null>(null);
+  const [previewingId, setPreviewingId] = useState<string | null>(null);
   const [disabling, setDisabling] = useState<QrRecord | null>(null);
+
+  const previewing = useMemo(
+    () => (previewingId ? records.find((r) => r.id === previewingId) ?? null : null),
+    [records, previewingId],
+  );
   const [pinging, setPinging] = useState(false);
   const [bulkModalOpen, setBulkModalOpen] = useState(false);
 
@@ -227,14 +232,17 @@ function DashboardPage() {
     }
     setSaving(true);
     try {
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from("qr_records")
         .update({
           client_name: editName.trim(),
           destination_url: sanitizeDestination(editUrl),
         })
-        .eq("id", editing.id);
+        .eq("id", editing.id)
+        .select("*")
+        .maybeSingle();
       if (error) throw error;
+      if (!data) throw new Error("Card could not be updated in Supabase. Check table permissions.");
       toast.success(`${editing.qr_code} updated`);
       setEditing(null);
       refresh();
@@ -251,12 +259,14 @@ function DashboardPage() {
     if (!disabling) return;
     const record = disabling;
     setDisabling(null);
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from("qr_records")
       .update({ is_active: false })
-      .eq("id", record.id);
-    if (error) {
-      toast.error("Could not disable the QR code. Please try again.");
+      .eq("id", record.id)
+      .select("*")
+      .maybeSingle();
+    if (error || !data) {
+      toast.error(error?.message || "Could not disable the QR code. Please try again.");
       return;
     }
     toast.success(`${record.qr_code} is now inactive`);
@@ -264,12 +274,14 @@ function DashboardPage() {
   }
 
   async function handleEnable(record: QrRecord) {
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from("qr_records")
       .update({ is_active: true })
-      .eq("id", record.id);
-    if (error) {
-      toast.error("Could not enable the QR code. Please try again.");
+      .eq("id", record.id)
+      .select("*")
+      .maybeSingle();
+    if (error || !data) {
+      toast.error(error?.message || "Could not enable the QR code. Please try again.");
       return;
     }
     toast.success(`${record.qr_code} is now active`);
@@ -294,7 +306,10 @@ function DashboardPage() {
       // another device added codes since this page loaded.
       const { data: existing, error: fetchError } = await supabase
         .from("qr_records")
-        .select("qr_code");
+        .select("qr_code")
+        .like("qr_code", "GREV-%")
+        .order("qr_code", { ascending: false })
+        .limit(1000);
       if (fetchError) throw fetchError;
       let max = 0;
       for (const row of existing ?? []) {
@@ -498,6 +513,7 @@ function DashboardPage() {
                   <th className="px-4 py-3 font-semibold text-foreground">QR ID</th>
                   <th className="px-4 py-3 font-semibold text-foreground">Client / business</th>
                   <th className="px-4 py-3 font-semibold text-foreground">Destination URL</th>
+                  <th className="px-4 py-3 font-semibold text-foreground">Scans</th>
                   <th className="px-4 py-3 font-semibold text-foreground">Status</th>
                   <th className="px-4 py-3 text-right font-semibold text-foreground">Actions</th>
                 </tr>
@@ -529,6 +545,14 @@ function DashboardPage() {
                           <span className="text-muted-foreground italic">Awaiting destination</span>
                         )}
                       </td>
+                      <td className="px-4 py-3 text-xs">
+                        <span className="font-semibold text-foreground">{record.scan_count}</span>
+                        <span className="block text-[11px] text-muted-foreground">
+                          {record.last_scanned_at
+                            ? new Date(record.last_scanned_at).toLocaleString()
+                            : "Never"}
+                        </span>
+                      </td>
                       <td className="px-4 py-3">
                         <StatusBadge status={status} />
                       </td>
@@ -544,7 +568,7 @@ function DashboardPage() {
                           <button
                             type="button"
                             className="btn-outline px-2.5 py-1.5 text-xs"
-                            onClick={() => setPreviewing(record)}
+                            onClick={() => setPreviewingId(record.id)}
                           >
                             QR
                           </button>
@@ -572,7 +596,7 @@ function DashboardPage() {
                 })}
                 {visible.length === 0 && (
                   <tr>
-                    <td colSpan={5} className="px-4 py-10 text-center text-muted-foreground">
+                    <td colSpan={6} className="px-4 py-10 text-center text-muted-foreground">
                       No QR codes match your search or filter.
                     </td>
                   </tr>
@@ -711,7 +735,7 @@ function DashboardPage() {
       {/* QR preview dialog */}
       <Modal
         open={previewing !== null}
-        onClose={() => setPreviewing(null)}
+        onClose={() => setPreviewingId(null)}
         title={previewing ? `${previewing.qr_code} — QR preview` : "QR preview"}
       >
         {previewing && (
