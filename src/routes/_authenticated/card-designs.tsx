@@ -7,8 +7,6 @@ import { zipSync } from "fflate";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { DesignCard } from "@/components/design-card";
-import NeonLogo from "@/components/NeonLogo";
-import PixelCard from "@/components/PixelCard";
 import { CardExportControls } from "@/components/card-export-controls";
 import { BulkCardDownloadModal } from "@/components/bulk-card-download-modal";
 import { designRecordsQueryOptions } from "@/data/card-design-queries";
@@ -186,19 +184,7 @@ function CardDesignsPage() {
       </div>
       <div className="designs-grid grid grid-cols-1 gap-8 md:grid-cols-2 xl:grid-cols-3">
         {records.map((record) => <div key={record.id} className="design-print-slot min-w-0">
-          <PixelCard
-            theme="light"
-            trigger="hover"
-            intro={false}
-            fade={0.7}
-            opacity={0.35}
-            spotlight={0.5}
-            glow={0.5}
-            radius={18}
-            style={{ width: "100%", height: "auto", padding: "12px" }}
-          >
-            <div className="design-preview"><div ref={(el) => { refs.current[record.qr_code] = el; }}><DesignCard design={design} code={record.qr_code} url={permanentUrl(record.qr_code)} /></div></div>
-          </PixelCard>
+          <div className="design-preview"><div ref={(el) => { refs.current[record.qr_code] = el; }}><DesignCard design={design} code={record.qr_code} url={permanentUrl(record.qr_code)} /></div></div>
           <div className="no-print mt-3"><div className="flex items-center justify-between gap-2"><span className="font-mono text-xs font-bold">{record.qr_code}</span><span className="text-xs text-muted-foreground">{statusOf(record) === "awaiting" ? "Awaiting link" : record.is_active ? "Active" : "Inactive"} · {record.scan_count} scans</span></div>
             <p className="mt-1 truncate text-sm text-muted-foreground" title={record.destination_url ?? undefined}>
               {design === "social" ? (formatSocialSummary(record.destination_url) || record.client_name) : (record.destination_url || record.client_name)}
@@ -251,31 +237,6 @@ function CardDesignsPage() {
       </div>
     </main>
     <footer className="no-print mt-16 border-t border-border/80 bg-card/50 py-6 text-center text-xs text-muted-foreground">
-      <div className="mb-3 flex items-center justify-center gap-2">
-        <span>Powered by</span>
-        <a
-          href="https://tapifyyywebsite.vercel.app/"
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label="Powered by TAPIFYYY"
-          className="inline-flex items-center rounded-lg bg-[#0a0a0c] px-2 py-1 shadow-sm transition-transform hover:scale-105"
-          style={{ width: "124px", height: "32px" }}
-        >
-          <NeonLogo
-            text="TAPIFYYY"
-            colors={["#ffc9f4", "#ea6fe0", "#d351b6", "#a6f3fa", "#6fd6f7", "#5aaef0", "#2b4bb8", "#121646"]}
-            baseColor="#a855f7"
-            heat={0.5}
-            radius={1.5}
-            softness={0.25}
-            swell={0.1}
-            idle="drift"
-            speed={2}
-            fontWeight={700}
-            scale={0.85}
-          />
-        </a>
-      </div>
       <p>
         Dynamic QR Manager · Made by{" "}
         <a

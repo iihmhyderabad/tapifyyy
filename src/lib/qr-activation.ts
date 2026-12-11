@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { SOCIALS_EFFECTS_SCRIPT } from "./react-bits-inline";
 import type { SocialLinks } from "./social-links";
 
 export const activationLinkSchema = z.string().trim().min(1, "Add your link to activate this card.")
@@ -193,49 +192,24 @@ export function socialsLandingPage(qrCode: string, clientName: string, links: So
     align-items: center;
     justify-content: center;
     padding: 20px;
-    background: #0b0a10;
-    color: #ffffff;
+    background: #f5f4f0;
+    color: #111111;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   }
-  .pixel-card.shell {
-    position: relative;
+  .shell {
     width: 100%;
     max-width: 420px;
+    background: #ffffff;
     border-radius: 26px;
     overflow: hidden;
-    background: linear-gradient(180deg, #17151c 0%, #0f0e13 100%);
-    box-shadow: 0 28px 60px -24px rgba(0, 0, 0, 0.9), 0 8px 20px -10px rgba(0, 0, 0, 0.65);
-    isolation: isolate;
-  }
-  .pixel-card.shell::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    z-index: 3;
-    border-radius: inherit;
-    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-    pointer-events: none;
-  }
-  .pixel-card-canvas {
-    position: absolute;
-    inset: 0;
-    z-index: 0;
-    display: block;
-    width: 100%;
-    height: 100%;
-    pointer-events: none;
-  }
-  .card-inner {
-    position: relative;
-    z-index: 1;
+    border: 1px solid #e5e2da;
+    box-shadow: 0 20px 50px -24px rgba(0, 0, 0, 0.28);
   }
   .hero {
-    background: rgba(10, 10, 12, 0.72);
-    backdrop-filter: blur(8px);
+    background: #0a0a0a;
     color: #ffffff;
-    padding: 32px 24px 26px;
+    padding: 32px 24px 28px;
     text-align: center;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   }
   .hero-badge {
     display: inline-block;
@@ -271,17 +245,16 @@ export function socialsLandingPage(qrCode: string, clientName: string, links: So
     gap: 14px;
     padding: 14px 16px;
     border-radius: 16px;
-    border: 1px solid rgba(255, 255, 255, 0.25);
-    background: rgba(255, 255, 255, 0.96);
+    border: 1px solid #e6e4de;
+    background: #ffffff;
     color: #111111;
     text-decoration: none;
-    box-shadow: 0 8px 20px -12px rgba(0, 0, 0, 0.65);
-    transition: transform 0.14s ease, box-shadow 0.14s ease, background 0.14s ease;
+    transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease;
   }
   .social-btn:hover, .social-btn:active {
     transform: translateY(-1px);
-    background: #ffffff;
-    box-shadow: 0 14px 28px -14px rgba(168, 85, 247, 0.45);
+    box-shadow: 0 10px 24px -14px rgba(0, 0, 0, 0.25);
+    border-color: #c8c3b8;
   }
   .icon-wrap {
     width: 46px;
@@ -315,100 +288,47 @@ export function socialsLandingPage(qrCode: string, clientName: string, links: So
   }
   .btn-sub {
     font-size: 12.5px;
-    color: #555555;
+    color: #666666;
     margin-top: 2px;
   }
   .arrow {
     font-size: 18px;
     font-weight: 600;
-    color: #777777;
+    color: #888888;
   }
   .footer {
-    background: rgba(10, 10, 12, 0.85);
-    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    border-top: 1px solid #efede7;
     padding: 14px 20px 18px;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
+    text-align: center;
     font-size: 11px;
-    color: #a1a1aa;
+    color: #777777;
   }
-  .tapifyyy-link {
-    display: inline-flex;
-    align-items: center;
+  .footer strong, .footer a {
+    color: #111111;
+    font-weight: 700;
+    letter-spacing: 0.08em;
     text-decoration: none;
-    border-radius: 8px;
-    padding: 2px 4px;
-    transition: transform 0.14s ease;
   }
-  .tapifyyy-link:hover {
-    transform: scale(1.03);
-  }
-  .neon-logo-container {
-    position: relative;
-    width: 112px;
-    height: 28px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    overflow: hidden;
-  }
-  .neon-logo-canvas {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    display: block;
-  }
-  .neon-fallback {
-    position: relative;
-    z-index: 1;
-    font-weight: 800;
-    font-size: 12px;
-    letter-spacing: 0.1em;
-    color: #e9d5ff;
-  }
-  .neon-sr-only {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-  }
-  .card-code-pill {
-    color: #71717a;
+  .footer a:hover {
+    text-decoration: underline;
   }
 </style>
 </head><body>
-<div id="socials-pixel-card" class="pixel-card shell">
-  <canvas id="socials-pixel-canvas" class="pixel-card-canvas" aria-hidden="true"></canvas>
-  <div class="card-inner">
-    <header class="hero">
-      <span class="hero-badge">Like • Review • Chat</span>
-      <h1>${escapeHtml(heading)}</h1>
-      <p>Choose an option below to connect with us</p>
-    </header>
-    <main class="links">
-      ${googleItem}
-      ${instagramItem}
-      ${whatsappItem}
-    </main>
-    <footer class="footer">
-      <span>Powered by</span>
-      <a class="tapifyyy-link" href="https://tapifyyywebsite.vercel.app/" target="_blank" rel="noopener noreferrer" aria-label="Powered by TAPIFYYY">
-        <span id="tapifyyy-neon" class="neon-logo-container">
-          <canvas id="tapifyyy-neon-canvas" class="neon-logo-canvas" aria-hidden="true"></canvas>
-          <span class="neon-fallback">TAPIFYYY</span>
-        </span>
-      </a>
-      <span class="card-code-pill">· ${escapeHtml(qrCode)}</span>
-    </footer>
-  </div>
+<div class="shell">
+  <header class="hero">
+    <span class="hero-badge">Like • Review • Chat</span>
+    <h1>${escapeHtml(heading)}</h1>
+    <p>Choose an option below to connect with us</p>
+  </header>
+  <main class="links">
+    ${googleItem}
+    ${instagramItem}
+    ${whatsappItem}
+  </main>
+  <footer class="footer">
+    Powered by <a href="https://tapifyyywebsite.vercel.app/" target="_blank" rel="noopener noreferrer">TAPIFYYY</a> · ${escapeHtml(qrCode)}
+  </footer>
 </div>
-<script>${SOCIALS_EFFECTS_SCRIPT}</script>
 </body></html>`;
 
   return new Response(html, {

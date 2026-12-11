@@ -9,7 +9,6 @@ import {
   QrCode,
   Loader2,
   X,
-  CheckCircle2,
   SlidersHorizontal,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -55,6 +54,7 @@ export function BulkCardDownloadModal({
   const [endNum, setEndNum] = useState<number>(50);
   const [format, setFormat] = useState<BulkExportFormat>("png-zip");
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isCancelling, setIsCancelling] = useState(false);
   const [progress, setProgress] = useState<{ current: number; total: number; cardCode: string }>({
     current: 0,
     total: 0,
@@ -101,11 +101,11 @@ export function BulkCardDownloadModal({
       return list;
     }
 
-    const step = 50;
+    const step = maxNum - minNum + 1 > 600 ? 100 : 50;
     for (let s = minNum; s <= maxNum; s += step) {
       const e = Math.min(s + step - 1, maxNum);
       list.push({ label: `${s} – ${e}`, start: s, end: e });
-      if (list.length >= 8) break;
+      if (list.length >= 12) break;
     }
     return list;
   }, [minNum, maxNum, totalCards]);
@@ -123,15 +123,18 @@ export function BulkCardDownloadModal({
     }
 
     setIsProcessing(true);
+    setIsCancelling(false);
     cancelRef.current = false;
     setProgress({ current: 0, total: selectedRecords.length, cardCode: "" });
 
     const total = selectedRecords.length;
     const prefix = selectedRecords[0]?.qr_code.replace(/-\d+$/, "") || "CARD";
+    const rangeStart = Math.min(startNum, endNum);
+    const rangeEnd = Math.max(startNum, endNum);
     const rangeLabel =
       rangeMode === "all"
         ? `all-${total}`
-        : `${startNum}-to-${endNum}`;
+        : `${rangeStart}-to-${rangeEnd}`;
 
     try {
       if (format === "nfc-csv") {
@@ -158,6 +161,7 @@ export function BulkCardDownloadModal({
             return;
           }
           const rec = selectedRecords[i];
+          if (!rec) continue;
           setProgress({ current: i + 1, total, cardCode: rec.qr_code });
 
           const qrUrl = permanentUrl(rec.qr_code);
@@ -195,6 +199,7 @@ export function BulkCardDownloadModal({
             return;
           }
           const rec = selectedRecords[i];
+          if (!rec) continue;
           setProgress({ current: i + 1, total, cardCode: rec.qr_code });
 
           const dataUrl = renderCardDataUrl(layout, artwork, rec.qr_code, permanentUrl(rec.qr_code));
@@ -220,6 +225,7 @@ export function BulkCardDownloadModal({
             return;
           }
           const rec = selectedRecords[i];
+          if (!rec) continue;
           setProgress({ current: i + 1, total, cardCode: rec.qr_code });
 
           const dataUrl = renderCardDataUrl(layout, artwork, rec.qr_code, permanentUrl(rec.qr_code));
@@ -247,12 +253,14 @@ export function BulkCardDownloadModal({
       toast.error(err instanceof Error ? err.message : "Failed to generate bulk cards");
     } finally {
       setIsProcessing(false);
+      setIsCancelling(false);
     }
   };
 
   const handleCancel = () => {
     if (isProcessing) {
       cancelRef.current = true;
+      setIsCancelling(true);
     } else {
       onClose();
     }
@@ -514,11 +522,11 @@ export function BulkCardDownloadModal({
             <Button
               type="button"
               variant="outline"
-              disabled={isProcessing && !cancelRef.current}
+              disabled={isCancelling}
               onClick={handleCancel}
               className="btn-outline text-xs"
             >
-              {isProcessing ? "Cancel Export" : "Cancel"}
+              {isProcessing ? (isCancelling ? "Cancelling…" : "Cancel Export") : "Cancel"}
             </Button>
             <Button
               type="button"
