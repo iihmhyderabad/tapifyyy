@@ -13,17 +13,24 @@ import { designRecordsQueryOptions } from "@/data/card-design-queries";
 import { type QrRecord, statusOf } from "@/data/qr-queries";
 import { cardDesigns, designCodes, DESIGN_CARD_COUNT, type CardDesign } from "@/lib/card-designs";
 import { downloadDataUrl, permanentUrl, sanitizeDestination, validateDestinationUrl } from "@/lib/qr";
+import { formatSocialSummary, normalizeSocialUrl, parseSocialLinks, serializeSocialLinks } from "@/lib/social-links";
 import { supabase } from "@/integrations/supabase/client";
 
 export const Route = createFileRoute("/_authenticated/card-designs")({
   head: () => ({ meta: [
     { title: "Card Designs — Dynamic QR Manager" },
-    { name: "description", content: "Separate RanchiTap Google Review and Instagram NFC cards with editable dynamic QR links and 4×4 inch printing." },
+    { name: "description", content: "Separate Google Review, Instagram, and All-in-One Socials NFC cards with editable dynamic QR links and 4×4 inch printing." },
     { property: "og:title", content: "Card Designs — Dynamic QR Manager" },
-    { property: "og:description", content: "Manage and print separate Google Review and Instagram NFC card collections." },
+    { property: "og:description", content: "Manage and print separate Google Review, Instagram, and All-in-One Socials NFC card collections." },
     { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary" },
   ] }),
-  loader: async ({ context }) => { await Promise.all([context.queryClient.ensureQueryData(designRecordsQueryOptions("google")), context.queryClient.ensureQueryData(designRecordsQueryOptions("instagram"))]); },
+  loader: async ({ context }) => {
+    await Promise.all([
+      context.queryClient.ensureQueryData(designRecordsQueryOptions("google")),
+      context.queryClient.ensureQueryData(designRecordsQueryOptions("instagram")),
+      context.queryClient.ensureQueryData(designRecordsQueryOptions("social")),
+    ]);
+  },
   component: CardDesignsPage,
 });
 
@@ -34,6 +41,9 @@ function CardDesignsPage() {
   const [bulkModalOpen, setBulkModalOpen] = useState(false);
   const [editing, setEditing] = useState<QrRecord | null>(null);
   const [url, setUrl] = useState("");
+  const [googleUrl, setGoogleUrl] = useState("");
+  const [instagramUrl, setInstagramUrl] = useState("");
+  const [whatsappUrl, setWhatsappUrl] = useState("");
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const { data: records } = useSuspenseQuery(designRecordsQueryOptions(design));
@@ -79,12 +89,28 @@ function CardDesignsPage() {
 
   async function save(event: FormEvent) {
     event.preventDefault(); if (!editing) return;
-    const invalid = validateDestinationUrl(url);
-    if (invalid) { setError(invalid); return; }
+    let nextDestination: string | null = null;
+    if (design === "social") {
+      const gRes = normalizeSocialUrl("google", googleUrl);
+      if (!gRes.ok) { setError(gRes.error); return; }
+      const iRes = normalizeSocialUrl("instagram", instagramUrl);
+      if (!iRes.ok) { setError(iRes.error); return; }
+      const wRes = normalizeSocialUrl("whatsapp", whatsappUrl);
+      if (!wRes.ok) { setError(wRes.error); return; }
+      nextDestination = serializeSocialLinks({
+        google: gRes.value ?? undefined,
+        instagram: iRes.value ?? undefined,
+        whatsapp: wRes.value ?? undefined,
+      });
+    } else {
+      const invalid = validateDestinationUrl(url);
+      if (invalid) { setError(invalid); return; }
+      nextDestination = sanitizeDestination(url);
+    }
     setBusy(true);
     const { data, error } = await supabase
       .from("qr_records")
-      .update({ destination_url: sanitizeDestination(url), client_name: name.trim() || cardDesigns[design].name })
+      .update({ destination_url: nextDestination, client_name: name.trim() || cardDesigns[design].name })
       .eq("id", editing.id)
       .select("*")
       .maybeSingle();
@@ -145,16 +171,30 @@ function CardDesignsPage() {
           <Button className="btn-outline flex items-center gap-1.5" disabled={!records.length} onClick={() => setBulkModalOpen(true)}>
             <SlidersHorizontal className="h-4 w-4" />Bulk / Range Download
           </Button>
-          <Button className="btn-gold" disabled={!records.length} onClick={() => window.print()}><Printer />Print {design === "google" ? "Google" : "Instagram"} cards</Button>
+          <Button className="btn-gold" disabled={!records.length} onClick={() => window.print()}><Printer />Print {design === "google" ? "Google" : design === "instagram" ? "Instagram" : "Socials"} cards</Button>
         </div>
       </div>
       <div className="designs-grid grid grid-cols-1 gap-8 md:grid-cols-2 xl:grid-cols-3">
         {records.map((record) => <div key={record.id} className="design-print-slot min-w-0">
           <div className="design-preview"><div ref={(el) => { refs.current[record.qr_code] = el; }}><DesignCard design={design} code={record.qr_code} url={permanentUrl(record.qr_code)} /></div></div>
           <div className="no-print mt-3"><div className="flex items-center justify-between gap-2"><span className="font-mono text-xs font-bold">{record.qr_code}</span><span className="text-xs text-muted-foreground">{statusOf(record) === "awaiting" ? "Awaiting link" : record.is_active ? "Active" : "Inactive"} · {record.scan_count} scans</span></div>
-            <p className="mt-1 truncate text-sm text-muted-foreground" title={record.destination_url ?? undefined}>{record.destination_url || record.client_name}</p>
+            <p className="mt-1 truncate text-sm text-muted-foreground" title={record.destination_url ?? undefined}>
+              {design === "social" ? (formatSocialSummary(record.destination_url) || record.client_name) : (record.destination_url || record.client_name)}
+            </p>
             <p className="mt-0.5 text-[11px] text-muted-foreground">Last scanned: {record.last_scanned_at ? new Date(record.last_scanned_at).toLocaleString() : "Never"}</p>
-            <div className="mt-3 flex gap-2"><Button variant="outline" size="sm" onClick={() => { setEditing(record); setUrl(record.destination_url ?? ""); setName(record.client_name); setError(null); }}><Edit />Edit</Button><Button variant="outline" size="sm" disabled={busy} onClick={() => download(record)}><Download />PNG</Button><Button variant="outline" size="icon" title={record.is_active ? "Disable card" : "Enable card"} aria-label={`${record.is_active ? "Disable" : "Enable"} ${record.qr_code}`} onClick={() => toggle(record)}><Power /></Button></div>
+            <div className="mt-3 flex gap-2"><Button variant="outline" size="sm" onClick={() => {
+              setEditing(record);
+              setName(record.client_name);
+              if (design === "social") {
+                const parsed = parseSocialLinks(record.destination_url);
+                setGoogleUrl(parsed.google ?? "");
+                setInstagramUrl(parsed.instagram ?? "");
+                setWhatsappUrl(parsed.whatsapp ?? "");
+              } else {
+                setUrl(record.destination_url ?? "");
+              }
+              setError(null);
+            }}><Edit />Edit</Button><Button variant="outline" size="sm" disabled={busy} onClick={() => download(record)}><Download />PNG</Button><Button variant="outline" size="icon" title={record.is_active ? "Disable card" : "Enable card"} aria-label={`${record.is_active ? "Disable" : "Enable"} ${record.qr_code}`} onClick={() => toggle(record)}><Power /></Button></div>
              <div className="mt-4"><CardExportControls code={record.qr_code} getCard={() => {
                const card = refs.current[record.qr_code]?.firstElementChild;
                return card instanceof HTMLElement ? card : null;
@@ -176,14 +216,34 @@ function CardDesignsPage() {
         </a>
       </p>
     </footer>
-    {editing && <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-foreground/50 p-4"><section role="dialog" aria-modal="true" aria-labelledby="edit-card-title" className="w-full max-w-md rounded-lg border border-border bg-card p-6"><div className="mb-4 flex items-center justify-between"><h2 id="edit-card-title" className="font-display text-lg font-bold">Edit {editing.qr_code}</h2><Button variant="ghost" size="icon" aria-label="Close" onClick={() => setEditing(null)}><X /></Button></div><form onSubmit={save}><label className="field-label" htmlFor="design-name">Client / business</label><input id="design-name" className="field-input mb-4" value={name} onChange={(e) => setName(e.target.value)} /><label className="field-label" htmlFor="design-url">Destination URL</label><input id="design-url" className="field-input" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" />{error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}<Button type="submit" className="btn-gold mt-5" disabled={busy}>Save changes</Button></form></section></div>}
+    {editing && <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-foreground/50 p-4"><section role="dialog" aria-modal="true" aria-labelledby="edit-card-title" className="w-full max-w-md rounded-lg border border-border bg-card p-6"><div className="mb-4 flex items-center justify-between"><h2 id="edit-card-title" className="font-display text-lg font-bold">Edit {editing.qr_code}</h2><Button variant="ghost" size="icon" aria-label="Close" onClick={() => setEditing(null)}><X /></Button></div><form onSubmit={save}><label className="field-label" htmlFor="design-name">Client / business</label><input id="design-name" className="field-input mb-4" value={name} onChange={(e) => setName(e.target.value)} />{design === "social" ? (
+      <div className="space-y-3">
+        <div>
+          <label className="field-label" htmlFor="social-google-url">1. Google Review URL</label>
+          <input id="social-google-url" className="field-input" value={googleUrl} onChange={(e) => setGoogleUrl(e.target.value)} placeholder="https://g.page/r/..." />
+        </div>
+        <div>
+          <label className="field-label" htmlFor="social-instagram-url">2. Instagram URL or @username</label>
+          <input id="social-instagram-url" className="field-input" value={instagramUrl} onChange={(e) => setInstagramUrl(e.target.value)} placeholder="https://instagram.com/... or @handle" />
+        </div>
+        <div>
+          <label className="field-label" htmlFor="social-whatsapp-url">3. WhatsApp URL or number</label>
+          <input id="social-whatsapp-url" className="field-input" value={whatsappUrl} onChange={(e) => setWhatsappUrl(e.target.value)} placeholder="https://wa.me/... or +919876543210" />
+        </div>
+      </div>
+    ) : (
+      <>
+        <label className="field-label" htmlFor="design-url">Destination URL</label>
+        <input id="design-url" className="field-input" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" />
+      </>
+    )}{error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}<Button type="submit" className="btn-gold mt-5" disabled={busy}>Save changes</Button></form></section></div>}
     <BulkCardDownloadModal
       open={bulkModalOpen}
       onClose={() => setBulkModalOpen(false)}
       title={cardDesigns[design].name}
       records={records}
-      cardType={design === "instagram" ? "instagram-design" : "google-design"}
-      getCardElement={(rec) => refs.current[rec.qr_code]}
+      cardType={design === "instagram" ? "instagram-design" : design === "social" ? "social-design" : "google-design"}
+      getCardElement={(rec) => refs.current[rec.qr_code] ?? null}
     />
   </div>;
 }

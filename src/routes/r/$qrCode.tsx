@@ -2,12 +2,21 @@ import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 import appCss from "../../styles.css?url";
+import { isSocialDesignCode } from "@/lib/card-designs";
 import {
   activationLinkSchema,
   activationPage,
   scanState,
+  socialActivationPage,
+  socialsLandingPage,
   verifyActivationPasskey,
 } from "@/lib/qr-activation";
+import {
+  hasSocialLinks,
+  normalizeSocialUrl,
+  parseSocialLinks,
+  serializeSocialLinks,
+} from "@/lib/social-links";
 
 /**
  * Public scan endpoint: /r/GREV-001 … /r/GREV-010
@@ -98,6 +107,37 @@ function brandedPage(
   });
 }
 
+async function activateBlankCard(
+  qrCode: string,
+  payload: { destination_url: string; is_active: boolean; client_name?: string },
+  onErrorPage: (msg: string, status: number) => Response,
+): Promise<Response> {
+  const supabasePublic = getPublicClient();
+  const { data, error } = await supabasePublic
+    .from("qr_records")
+    .update(payload)
+    .eq("qr_code", qrCode)
+    .or("destination_url.is.null,destination_url.eq.")
+    .select("qr_code")
+    .maybeSingle();
+  if (error) {
+    console.error(`[QR activation] Failed to save destination for ${qrCode}:`, error.message);
+    return onErrorPage("Activation could not be saved. Please try again.", 503);
+  }
+  if (!data) {
+    const { data: existing, error: readError } = await supabasePublic
+      .from("qr_records")
+      .select("qr_code, destination_url")
+      .eq("qr_code", qrCode)
+      .maybeSingle();
+    if (readError) return onErrorPage("Please try again in a moment.", 503);
+    if (!existing) return brandedPage("QR code not found", "QR code not found", "This card is not registered in the system.", 404);
+  }
+  // Return through the permanent scan URL so subsequent scans always use
+  // the saved destination; do not cache a permanent HTTP redirect.
+  return new Response(null, { status: 303, headers: { Location: `/r/${encodeURIComponent(qrCode)}`, "Cache-Control": "no-store" } });
+}
+
 export const Route = createFileRoute("/r/$qrCode")({
   server: {
     handlers: {
@@ -107,7 +147,7 @@ export const Route = createFileRoute("/r/$qrCode")({
 
         const { data, error } = await supabasePublic
           .from("qr_records")
-          .select("qr_code, destination_url, is_active")
+          .select("qr_code, client_name, destination_url, is_active")
           .eq("qr_code", qrCode)
           .maybeSingle();
 
@@ -128,6 +168,21 @@ export const Route = createFileRoute("/r/$qrCode")({
           }
         } catch (err) {
           console.error(`[QR scan] Unexpected error recording scan for ${qrCode}:`, err);
+        }
+
+        if (isSocialDesignCode(qrCode)) {
+          if (!hasSocialLinks(data.destination_url)) {
+            return socialActivationPage(qrCode, appCss);
+          }
+          if (!data.is_active) {
+            return brandedPage(
+              "QR code inactive",
+              "This QR code is currently inactive",
+              "The business has temporarily disabled this card. Please check back later.",
+              200,
+            );
+          }
+          return socialsLandingPage(qrCode, data.client_name, parseSocialLinks(data.destination_url));
         }
 
         if (scanState(data) === "activation") {
@@ -160,27 +215,94 @@ export const Route = createFileRoute("/r/$qrCode")({
       },
       POST: async ({ request, params }) => {
         const qrCode = decodeURIComponent(params.qrCode).trim().toUpperCase();
+        const isSocial = isSocialDesignCode(qrCode);
+        const renderPage = (err: string, status: number, singleVal = "", socialVals = {}) =>
+          isSocial
+            ? socialActivationPage(qrCode, appCss, err, socialVals, status)
+            : activationPage(qrCode, appCss, err, singleVal, status);
+
         // This flow is intentionally public. Only blank cards may be activated,
         // and the conditional UPDATE prevents overwriting a concurrent activation.
         // Compare browser fetch metadata rather than the proxy's internal URL:
         // the public hostname can differ from request.url behind hosting.
         if (request.headers.get("sec-fetch-site") === "cross-site") {
-          return activationPage(qrCode, appCss, "Please activate this card from its QR link.", "", 403);
+          return renderPage("Please activate this card from its QR link.", 403);
         }
         if (Number(request.headers.get("content-length")) > 16384) {
-          return activationPage(qrCode, appCss, "This link is too long.", "", 413);
+          return renderPage("This link is too long.", 413);
         }
-        let value: unknown;
-        let passkeyValue: unknown;
+        let formData: FormData;
         try {
-          const formData = await request.formData();
-          value = formData.get("destination");
-          passkeyValue = formData.get("passkey");
+          formData = await request.formData();
         } catch {
-          return activationPage(qrCode, appCss, "Please enter a valid website link.", "", 400);
+          return renderPage("Please enter a valid website link.", 400);
         }
-        const safeValue = typeof value === "string" ? value.slice(0, 4096) : "";
+
         const expectedPasskey = process.env["ACTIVATION_PASSKEY"] || "798999";
+        const passkeyValue = formData.get("passkey");
+
+        if (isSocial) {
+          const clientNameRaw = typeof formData.get("clientName") === "string"
+            ? String(formData.get("clientName")).trim().slice(0, 120)
+            : "";
+          const googleRaw = typeof formData.get("googleUrl") === "string"
+            ? String(formData.get("googleUrl")).slice(0, 4096)
+            : "";
+          const instagramRaw = typeof formData.get("instagramUrl") === "string"
+            ? String(formData.get("instagramUrl")).slice(0, 4096)
+            : "";
+          const whatsappRaw = typeof formData.get("whatsappUrl") === "string"
+            ? String(formData.get("whatsappUrl")).slice(0, 4096)
+            : "";
+          const socialVals = {
+            clientName: clientNameRaw,
+            googleUrl: googleRaw,
+            instagramUrl: instagramRaw,
+            whatsappUrl: whatsappRaw,
+          };
+
+          if (typeof passkeyValue !== "string" || !passkeyValue.trim()) {
+            return renderPage("Enter the owner passkey to activate this card.", 401, "", socialVals);
+          }
+          if (!verifyActivationPasskey(passkeyValue, expectedPasskey)) {
+            return renderPage("Invalid owner passkey. Only the main owner can activate this card.", 401, "", socialVals);
+          }
+
+          const gRes = normalizeSocialUrl("google", googleRaw);
+          if (!gRes.ok) return renderPage(gRes.error, 400, "", socialVals);
+          const iRes = normalizeSocialUrl("instagram", instagramRaw);
+          if (!iRes.ok) return renderPage(iRes.error, 400, "", socialVals);
+          const wRes = normalizeSocialUrl("whatsapp", whatsappRaw);
+          if (!wRes.ok) return renderPage(wRes.error, 400, "", socialVals);
+
+          const serialized = serializeSocialLinks({
+            google: gRes.value ?? undefined,
+            instagram: iRes.value ?? undefined,
+            whatsapp: wRes.value ?? undefined,
+          });
+          if (!serialized) {
+            return renderPage(
+              "Add at least one link (Google Review, Instagram, or WhatsApp) to activate this card.",
+              400,
+              "",
+              socialVals,
+            );
+          }
+
+          const updatePayload: { destination_url: string; is_active: boolean; client_name?: string } = {
+            destination_url: serialized,
+            is_active: true,
+          };
+          if (clientNameRaw) {
+            updatePayload.client_name = clientNameRaw;
+          }
+          return activateBlankCard(qrCode, updatePayload, (msg, status) =>
+            renderPage(msg, status, "", socialVals),
+          );
+        }
+
+        const value = formData.get("destination");
+        const safeValue = typeof value === "string" ? value.slice(0, 4096) : "";
         if (typeof passkeyValue !== "string" || !passkeyValue.trim()) {
           return activationPage(qrCode, appCss, "Enter the owner passkey to activate this card.", safeValue, 401);
         }
@@ -191,26 +313,11 @@ export const Route = createFileRoute("/r/$qrCode")({
         if (!parsed.success) {
           return activationPage(qrCode, appCss, parsed.error.issues[0]?.message ?? "Enter a valid link.", safeValue, 400);
         }
-        const supabasePublic = getPublicClient();
-        const { data, error } = await supabasePublic.from("qr_records")
-          .update({ destination_url: parsed.data, is_active: true })
-          .eq("qr_code", qrCode)
-          .or("destination_url.is.null,destination_url.eq.")
-          .select("qr_code")
-          .maybeSingle();
-        if (error) {
-          console.error(`[QR activation] Failed to save destination for ${qrCode}:`, error.message);
-          return activationPage(qrCode, appCss, "Activation could not be saved. Please try again.", parsed.data, 503);
-        }
-        if (!data) {
-          const { data: existing, error: readError } = await supabasePublic.from("qr_records")
-            .select("qr_code, destination_url").eq("qr_code", qrCode).maybeSingle();
-          if (readError) return activationPage(qrCode, appCss, "Please try again in a moment.", parsed.data, 503);
-          if (!existing) return brandedPage("QR code not found", "QR code not found", "This card is not registered in the system.", 404);
-        }
-        // Return through the permanent scan URL so subsequent scans always use
-        // the saved destination; do not cache a permanent HTTP redirect.
-        return new Response(null, { status: 303, headers: { Location: `/r/${encodeURIComponent(qrCode)}`, "Cache-Control": "no-store" } });
+        return activateBlankCard(
+          qrCode,
+          { destination_url: parsed.data, is_active: true },
+          (msg, status) => activationPage(qrCode, appCss, msg, parsed.data, status),
+        );
       },
     },
   },

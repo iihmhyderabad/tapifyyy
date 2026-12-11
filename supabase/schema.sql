@@ -234,3 +234,11 @@ select
 from generate_series(1, 500) as i
 on conflict (qr_code) do nothing;
 
+-- Seed 500 All-in-One Socials cards (CD-SOCIAL-001 to CD-SOCIAL-500)
+insert into public.qr_records (qr_code, client_name)
+select 
+  'CD-SOCIAL-' || lpad(i::text, 3, '0'),
+  'All-in-One Socials NFC Card'
+from generate_series(1, 500) as i
+on conflict (qr_code) do nothing;
+

@@ -26,7 +26,7 @@ export interface BulkCardDownloadModalProps {
   onClose: () => void;
   title: string;
   records: QrRecord[];
-  cardType?: "master-nfc" | "google-design" | "instagram-design";
+  cardType?: "master-nfc" | "google-design" | "instagram-design" | "social-design";
   getCardElement?: (record: QrRecord) => HTMLElement | null;
 }
 
@@ -552,6 +552,8 @@ export function BulkCardDownloadModal({
         {stagingRecord && (
           cardType === "instagram-design" ? (
             <DesignCard design="instagram" code={stagingRecord.qr_code} url={permanentUrl(stagingRecord.qr_code)} />
+          ) : cardType === "social-design" ? (
+            <DesignCard design="social" code={stagingRecord.qr_code} url={permanentUrl(stagingRecord.qr_code)} />
           ) : cardType === "google-design" ? (
             <DesignCard design="google" code={stagingRecord.qr_code} url={permanentUrl(stagingRecord.qr_code)} />
           ) : (
