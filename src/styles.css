@@ -220,6 +220,19 @@
   .design-preview>div {
     transform: none;
   }
+
+  .design-print-slot .pixel-card {
+    width: 4in !important;
+    height: 4in !important;
+    padding: 0 !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+  }
+
+  .design-print-slot .pixel-card-canvas {
+    display: none !important;
+  }
 }
 
 /* Card Designs Canvas & Slot Positioning */

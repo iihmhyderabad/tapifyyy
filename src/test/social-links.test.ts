@@ -1,4 +1,8 @@
+import React from "react";
+import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import NeonLogo from "@/components/NeonLogo";
+import PixelCard from "@/components/PixelCard";
 import { socialActivationPage, socialsLandingPage } from "@/lib/qr-activation";
 import {
   formatSocialSummary,
@@ -63,5 +67,22 @@ describe("All-in-One Socials links & pages", () => {
     expect(html).toContain("https://g.page/r/demo");
     expect(html).toContain("https://www.instagram.com/tapifyyy_");
     expect(html).toContain("https://wa.me/919876543210");
+    expect(html).toContain('href="https://tapifyyywebsite.vercel.app/"');
+    expect(html).toContain('id="socials-pixel-card"');
+    expect(html).toContain('id="tapifyyy-neon"');
+    expect(html).toContain("TAPIFYYY");
+  });
+
+  it("renders NeonLogo and PixelCard React components cleanly for SSR", () => {
+    const html = renderToString(
+      React.createElement(
+        PixelCard,
+        { theme: "dark", trigger: "always" },
+        React.createElement(NeonLogo, { text: "TAPIFYYY" }),
+      ),
+    );
+    expect(html).toContain("pixel-card");
+    expect(html).toContain("neon-logo-container");
+    expect(html).toContain("TAPIFYYY");
   });
 });
