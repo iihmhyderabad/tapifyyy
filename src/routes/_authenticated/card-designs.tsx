@@ -1,7 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useRef, useState, type FormEvent } from "react";
-import { Download, Edit, LogOut, Printer, Plus, Power, SlidersHorizontal, X } from "lucide-react";
+import { Copy, Download, Edit, ExternalLink, LogOut, Printer, Plus, Power, SlidersHorizontal, X } from "lucide-react";
 import { toPng } from "html-to-image";
 import { zipSync } from "fflate";
 import { toast } from "sonner";
@@ -12,7 +12,7 @@ import { BulkCardDownloadModal } from "@/components/bulk-card-download-modal";
 import { designRecordsQueryOptions } from "@/data/card-design-queries";
 import { type QrRecord, statusOf } from "@/data/qr-queries";
 import { cardDesigns, designCodes, DESIGN_CARD_COUNT, type CardDesign } from "@/lib/card-designs";
-import { downloadDataUrl, permanentUrl, sanitizeDestination, validateDestinationUrl } from "@/lib/qr";
+import { copyToClipboard, downloadDataUrl, permanentUrl, sanitizeDestination, validateDestinationUrl } from "@/lib/qr";
 import { formatSocialSummary, normalizeSocialUrl, parseSocialLinks, serializeSocialLinks } from "@/lib/social-links";
 import { supabase } from "@/integrations/supabase/client";
 
@@ -65,6 +65,7 @@ function CardDesignsPage() {
     if (!el) throw new Error("Card unavailable");
     const target = (el.firstElementChild instanceof HTMLElement ? el.firstElementChild : el);
     await document.fonts.ready;
+    await Promise.all(Array.from(target.querySelectorAll("img"), (img) => img.decode().catch(() => {})));
     return toPng(target, { width: 384, height: 384, pixelRatio: 3.125, backgroundColor: "#ffffff" });
   }
 
@@ -129,6 +130,13 @@ function CardDesignsPage() {
     if (error || !data) toast.error(error?.message || "Could not update card status."); else await refresh();
   }
 
+  async function handleCopyNfc(record: QrRecord) {
+    const link = permanentUrl(record.qr_code);
+    const ok = await copyToClipboard(link);
+    if (ok) toast.success(`NFC link copied — ${record.qr_code}`);
+    else toast.error("Could not copy NFC link — copy it manually.");
+  }
+
   async function handleLogout() {
     try {
       await supabase.auth.signOut();
@@ -182,7 +190,32 @@ function CardDesignsPage() {
               {design === "social" ? (formatSocialSummary(record.destination_url) || record.client_name) : (record.destination_url || record.client_name)}
             </p>
             <p className="mt-0.5 text-[11px] text-muted-foreground">Last scanned: {record.last_scanned_at ? new Date(record.last_scanned_at).toLocaleString() : "Never"}</p>
-            <div className="mt-3 flex gap-2"><Button variant="outline" size="sm" onClick={() => {
+            <div className="mt-2.5 rounded-lg border border-border bg-secondary/50 p-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">NFC / Permanent Link</span>
+                <a
+                  href={permanentUrl(record.qr_code)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-gold-deep hover:underline"
+                >
+                  Open <ExternalLink className="h-3 w-3" />
+                </a>
+              </div>
+              <div className="mt-1 flex items-center gap-1.5">
+                <input
+                  readOnly
+                  aria-label={`NFC link for ${record.qr_code}`}
+                  className="field-input h-8 flex-1 bg-card px-2 py-1 font-mono text-[11px]"
+                  value={permanentUrl(record.qr_code)}
+                  onFocus={(e) => e.target.select()}
+                />
+                <Button type="button" variant="outline" size="sm" className="h-8 shrink-0 px-2.5 text-xs" onClick={() => handleCopyNfc(record)}>
+                  <Copy className="h-3.5 w-3.5" />Copy NFC
+                </Button>
+              </div>
+            </div>
+            <div className="mt-3 flex flex-wrap gap-2"><Button variant="outline" size="sm" onClick={() => {
               setEditing(record);
               setName(record.client_name);
               if (design === "social") {
@@ -216,7 +249,7 @@ function CardDesignsPage() {
         </a>
       </p>
     </footer>
-    {editing && <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-foreground/50 p-4"><section role="dialog" aria-modal="true" aria-labelledby="edit-card-title" className="w-full max-w-md rounded-lg border border-border bg-card p-6"><div className="mb-4 flex items-center justify-between"><h2 id="edit-card-title" className="font-display text-lg font-bold">Edit {editing.qr_code}</h2><Button variant="ghost" size="icon" aria-label="Close" onClick={() => setEditing(null)}><X /></Button></div><form onSubmit={save}><label className="field-label" htmlFor="design-name">Client / business</label><input id="design-name" className="field-input mb-4" value={name} onChange={(e) => setName(e.target.value)} />{design === "social" ? (
+    {editing && <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-foreground/50 p-4"><section role="dialog" aria-modal="true" aria-labelledby="edit-card-title" className="w-full max-w-md rounded-lg border border-border bg-card p-6"><div className="mb-4 flex items-center justify-between"><h2 id="edit-card-title" className="font-display text-lg font-bold">Edit {editing.qr_code}</h2><Button variant="ghost" size="icon" aria-label="Close" onClick={() => setEditing(null)}><X /></Button></div><div className="mb-4 rounded-lg border border-border bg-secondary/50 p-2.5"><label className="field-label text-xs" htmlFor="design-nfc-link">NFC / Permanent Link</label><div className="flex items-center gap-1.5"><input id="design-nfc-link" readOnly className="field-input h-9 flex-1 bg-card font-mono text-xs" value={permanentUrl(editing.qr_code)} onFocus={(e) => e.target.select()} /><Button type="button" variant="outline" size="sm" className="h-9 shrink-0" onClick={() => handleCopyNfc(editing)}><Copy className="h-3.5 w-3.5" />Copy</Button></div></div><form onSubmit={save}><label className="field-label" htmlFor="design-name">Client / business</label><input id="design-name" className="field-input mb-4" value={name} onChange={(e) => setName(e.target.value)} />{design === "social" ? (
       <div className="space-y-3">
         <div>
           <label className="field-label" htmlFor="social-google-url">1. Google Review URL</label>

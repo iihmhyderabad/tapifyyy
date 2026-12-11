@@ -433,7 +433,7 @@ function DashboardPage() {
 
   async function handleCopy(record: QrRecord) {
     const ok = await copyToClipboard(permanentUrl(record.qr_code));
-    if (ok) toast.success("Permanent QR URL copied");
+    if (ok) toast.success(`NFC / QR link copied — ${record.qr_code}`);
     else toast.error("Could not copy — copy it manually from the field.");
   }
 
@@ -716,6 +716,14 @@ function DashboardPage() {
                           <button
                             type="button"
                             className="btn-outline px-2.5 py-1.5 text-xs"
+                            title="Copy permanent NFC / QR link"
+                            onClick={() => handleCopy(record)}
+                          >
+                            NFC Link
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-outline px-2.5 py-1.5 text-xs"
                             onClick={() => openEdit(record)}
                           >
                             Edit
@@ -769,6 +777,29 @@ function DashboardPage() {
         title={editing ? `Edit ${editing.qr_code}` : "Edit"}
       >
         <form onSubmit={handleSave} className="space-y-4">
+          {editing && (
+            <div className="rounded-lg border border-border bg-secondary/50 p-2.5">
+              <label className="field-label text-xs" htmlFor="edit-nfc-link">
+                NFC / Permanent Link
+              </label>
+              <div className="flex gap-2">
+                <input
+                  id="edit-nfc-link"
+                  readOnly
+                  className="field-input h-9 flex-1 bg-card font-mono text-xs"
+                  value={permanentUrl(editing.qr_code)}
+                  onFocus={(e) => e.target.select()}
+                />
+                <button
+                  type="button"
+                  className="btn-outline h-9 shrink-0 px-3 text-xs"
+                  onClick={() => handleCopy(editing)}
+                >
+                  Copy NFC
+                </button>
+              </div>
+            </div>
+          )}
           <div>
             <label className="field-label" htmlFor="edit-name">
               Client / business name
@@ -951,9 +982,19 @@ function DashboardPage() {
               />
             </div>
             <div>
-              <label className="field-label" htmlFor="permanent-url">
-                Permanent QR URL (printed on the card)
-              </label>
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <label className="field-label mb-0" htmlFor="permanent-url">
+                  NFC &amp; Permanent QR Link
+                </label>
+                <a
+                  href={permanentUrl(previewing.qr_code)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-xs font-semibold text-gold-deep hover:underline"
+                >
+                  Open Link →
+                </a>
+              </div>
               <div className="flex gap-2">
                 <input
                   id="permanent-url"

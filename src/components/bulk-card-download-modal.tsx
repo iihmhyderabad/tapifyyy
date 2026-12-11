@@ -1,11 +1,11 @@
 import { useState, useRef, useMemo, useEffect } from "react";
-import { toPng } from "html-to-image";
 import { zipSync } from "fflate";
 import { toast } from "sonner";
 import {
   Download,
   FileArchive,
   FileText,
+  Link2,
   QrCode,
   Loader2,
   X,
@@ -14,19 +14,23 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { saveCardBlob } from "@/lib/card-export";
+import {
+  getBulkCardLayout,
+  loadDecodedArtwork,
+  renderCardDataUrl,
+  type BulkCardType,
+} from "@/lib/bulk-card-renderer";
 import { permanentUrl, qrPngDataUrl } from "@/lib/qr";
 import type { QrRecord } from "@/data/qr-queries";
-import { MasterNfcCard } from "@/components/master-nfc-card";
-import { DesignCard } from "@/components/design-card";
 
-export type BulkExportFormat = "png-zip" | "pdf-multipage" | "qr-zip";
+export type BulkExportFormat = "png-zip" | "pdf-multipage" | "qr-zip" | "nfc-csv";
 
 export interface BulkCardDownloadModalProps {
   open: boolean;
   onClose: () => void;
   title: string;
   records: QrRecord[];
-  cardType?: "master-nfc" | "google-design" | "instagram-design" | "social-design";
+  cardType?: BulkCardType;
   getCardElement?: (record: QrRecord) => HTMLElement | null;
 }
 
@@ -45,7 +49,6 @@ export function BulkCardDownloadModal({
   title,
   records,
   cardType = "master-nfc",
-  getCardElement,
 }: BulkCardDownloadModalProps) {
   const [rangeMode, setRangeMode] = useState<"all" | "custom">("all");
   const [startNum, setStartNum] = useState<number>(1);
@@ -57,9 +60,7 @@ export function BulkCardDownloadModal({
     total: 0,
     cardCode: "",
   });
-  const [stagingRecord, setStagingRecord] = useState<QrRecord | null>(null);
 
-  const stagingRef = useRef<HTMLDivElement | null>(null);
   const cancelRef = useRef(false);
 
   // Calculate card bounds
@@ -115,30 +116,6 @@ export function BulkCardDownloadModal({
     setEndNum(e);
   };
 
-  const captureCardPng = async (record: QrRecord): Promise<string> => {
-    // 1. Try to get existing mounted DOM element
-    let el = getCardElement ? getCardElement(record) : null;
-
-    // 2. If not found in DOM, use off-screen staging container
-    if (!el && stagingRef.current) {
-      setStagingRecord(record);
-      // Wait for React re-render and fonts/images
-      await new Promise((r) => setTimeout(r, 40));
-      await document.fonts.ready;
-      el = stagingRef.current.firstElementChild as HTMLElement;
-    }
-
-    if (!el) {
-      throw new Error(`Card element unavailable for ${record.qr_code}`);
-    }
-
-    return await toPng(el, {
-      pixelRatio: 3.125, // ~1200x1200px (300 DPI for 4x4 inch cards)
-      backgroundColor: "#ffffff",
-      cacheBust: false,
-    });
-  };
-
   const handleStartDownload = async () => {
     if (selectedRecords.length === 0) {
       toast.error("No cards match the selected range.");
@@ -150,14 +127,29 @@ export function BulkCardDownloadModal({
     setProgress({ current: 0, total: selectedRecords.length, cardCode: "" });
 
     const total = selectedRecords.length;
-    const prefix = selectedRecords[0]?.qr_code.split("-")[0] || "CARD";
+    const prefix = selectedRecords[0]?.qr_code.replace(/-\d+$/, "") || "CARD";
     const rangeLabel =
       rangeMode === "all"
         ? `all-${total}`
         : `${startNum}-to-${endNum}`;
 
     try {
-      if (format === "qr-zip") {
+      if (format === "nfc-csv") {
+        const csvCell = (val: string) => `"${val.replace(/"/g, '""')}"`;
+        const rows = [
+          ["QR ID", "Client / Business", "NFC / Permanent Link", "Destination / Status"],
+          ...selectedRecords.map((rec) => [
+            rec.qr_code,
+            rec.client_name,
+            permanentUrl(rec.qr_code),
+            rec.destination_url ? (rec.is_active ? "Active" : "Inactive") : "Awaiting link",
+          ]),
+        ];
+        const csv = rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
+        const csvBlob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+        saveCardBlob(csvBlob, `${prefix}-${rangeLabel}-nfc-links.csv`);
+        toast.success(`Exported ${total} NFC links as CSV!`);
+      } else if (format === "qr-zip") {
         // Fast QR-only ZIP export
         const files: Record<string, Uint8Array> = {};
         for (let i = 0; i < total; i++) {
@@ -185,6 +177,9 @@ export function BulkCardDownloadModal({
         toast.success(`Exported ${total} QR codes in ZIP archive!`);
       } else if (format === "pdf-multipage") {
         // Multi-page Print-Ready PDF (4x4 inches = 288x288 pt per page)
+        await document.fonts.ready;
+        const layout = getBulkCardLayout(cardType);
+        const artwork = await loadDecodedArtwork(layout.artworkUrl);
         const { jsPDF } = await import("jspdf");
         const points = 288; // 4 inches * 72 points/inch
         const pdf = new jsPDF({
@@ -202,12 +197,12 @@ export function BulkCardDownloadModal({
           const rec = selectedRecords[i];
           setProgress({ current: i + 1, total, cardCode: rec.qr_code });
 
-          const dataUrl = await captureCardPng(rec);
+          const dataUrl = renderCardDataUrl(layout, artwork, rec.qr_code, permanentUrl(rec.qr_code));
           if (i > 0) {
             pdf.addPage([points, points], "portrait");
           }
           pdf.addImage(dataUrl, "PNG", 0, 0, points, points);
-          await new Promise((r) => setTimeout(r, 10));
+          await new Promise((r) => setTimeout(r, 0));
         }
 
         const pdfBlob = pdf.output("blob");
@@ -215,6 +210,9 @@ export function BulkCardDownloadModal({
         toast.success(`Exported ${total} cards as multi-page print PDF!`);
       } else {
         // High-res Card PNGs ZIP Archive
+        await document.fonts.ready;
+        const layout = getBulkCardLayout(cardType);
+        const artwork = await loadDecodedArtwork(layout.artworkUrl);
         const files: Record<string, Uint8Array> = {};
         for (let i = 0; i < total; i++) {
           if (cancelRef.current) {
@@ -224,15 +222,17 @@ export function BulkCardDownloadModal({
           const rec = selectedRecords[i];
           setProgress({ current: i + 1, total, cardCode: rec.qr_code });
 
-          const dataUrl = await captureCardPng(rec);
+          const dataUrl = renderCardDataUrl(layout, artwork, rec.qr_code, permanentUrl(rec.qr_code));
           const base64 = dataUrl.split(",")[1] || "";
           const binary = atob(base64);
           const bytes = new Uint8Array(binary.length);
           for (let b = 0; b < binary.length; b++) bytes[b] = binary.charCodeAt(b);
 
           files[`${rec.qr_code}-card.png`] = bytes;
-          // Yield to let browser render progress bar and maintain responsiveness
-          await new Promise((r) => setTimeout(r, 10));
+          // Yield periodically to keep progress bar responsive
+          if (i % 5 === 0) {
+            await new Promise((r) => setTimeout(r, 0));
+          }
         }
 
         const zipData = zipSync(files);
@@ -247,7 +247,6 @@ export function BulkCardDownloadModal({
       toast.error(err instanceof Error ? err.message : "Failed to generate bulk cards");
     } finally {
       setIsProcessing(false);
-      setStagingRecord(null);
     }
   };
 
@@ -317,11 +316,10 @@ export function BulkCardDownloadModal({
                 type="button"
                 disabled={isProcessing}
                 onClick={() => setRangeMode("all")}
-                className={`rounded-xl border p-3 text-left transition-all ${
-                  rangeMode === "all"
+                className={`rounded-xl border p-3 text-left transition-all ${rangeMode === "all"
                     ? "border-gold bg-gold/10 text-foreground ring-1 ring-gold"
                     : "border-border bg-secondary/50 text-muted-foreground hover:bg-secondary"
-                }`}
+                  }`}
               >
                 <div className="font-semibold text-sm">All Cards</div>
                 <div className="text-xs text-muted-foreground mt-0.5">
@@ -333,11 +331,10 @@ export function BulkCardDownloadModal({
                 type="button"
                 disabled={isProcessing}
                 onClick={() => setRangeMode("custom")}
-                className={`rounded-xl border p-3 text-left transition-all ${
-                  rangeMode === "custom"
+                className={`rounded-xl border p-3 text-left transition-all ${rangeMode === "custom"
                     ? "border-gold bg-gold/10 text-foreground ring-1 ring-gold"
                     : "border-border bg-secondary/50 text-muted-foreground hover:bg-secondary"
-                }`}
+                  }`}
               >
                 <div className="font-semibold text-sm">Custom Range</div>
                 <div className="text-xs text-muted-foreground mt-0.5">
@@ -400,11 +397,10 @@ export function BulkCardDownloadModal({
                       type="button"
                       disabled={isProcessing}
                       onClick={() => handlePresetClick(p.start, p.end)}
-                      className={`rounded-lg border px-2 py-1 text-xs transition-colors ${
-                        startNum === p.start && endNum === p.end
+                      className={`rounded-lg border px-2 py-1 text-xs transition-colors ${startNum === p.start && endNum === p.end
                           ? "border-gold bg-gold text-primary-foreground font-semibold"
                           : "border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground"
-                      }`}
+                        }`}
                     >
                       {p.label}
                     </button>
@@ -432,50 +428,61 @@ export function BulkCardDownloadModal({
             <label className="field-label text-xs uppercase tracking-wider text-muted-foreground">
               2. Download Format
             </label>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 mt-1">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 mt-1">
               <button
                 type="button"
                 disabled={isProcessing}
                 onClick={() => setFormat("png-zip")}
-                className={`flex flex-col items-center justify-center rounded-xl border p-3 text-center transition-all ${
-                  format === "png-zip"
+                className={`flex flex-col items-center justify-center rounded-xl border p-3 text-center transition-all ${format === "png-zip"
                     ? "border-gold bg-gold/10 text-foreground ring-1 ring-gold font-semibold"
                     : "border-border bg-card text-muted-foreground hover:bg-accent"
-                }`}
+                  }`}
               >
                 <FileArchive className="h-5 w-5 mb-1.5 text-gold" />
                 <span className="text-xs">ZIP of PNGs</span>
-                <span className="text-[10px] text-muted-foreground">1200×1200px (300 DPI)</span>
+                <span className="text-[10px] text-muted-foreground">1200×1200px</span>
               </button>
 
               <button
                 type="button"
                 disabled={isProcessing}
                 onClick={() => setFormat("pdf-multipage")}
-                className={`flex flex-col items-center justify-center rounded-xl border p-3 text-center transition-all ${
-                  format === "pdf-multipage"
+                className={`flex flex-col items-center justify-center rounded-xl border p-3 text-center transition-all ${format === "pdf-multipage"
                     ? "border-gold bg-gold/10 text-foreground ring-1 ring-gold font-semibold"
                     : "border-border bg-card text-muted-foreground hover:bg-accent"
-                }`}
+                  }`}
               >
                 <FileText className="h-5 w-5 mb-1.5 text-gold" />
                 <span className="text-xs">Multi-Page PDF</span>
-                <span className="text-[10px] text-muted-foreground">Print-ready 4×4 in</span>
+                <span className="text-[10px] text-muted-foreground">Print 4×4 in</span>
               </button>
 
               <button
                 type="button"
                 disabled={isProcessing}
                 onClick={() => setFormat("qr-zip")}
-                className={`flex flex-col items-center justify-center rounded-xl border p-3 text-center transition-all ${
-                  format === "qr-zip"
+                className={`flex flex-col items-center justify-center rounded-xl border p-3 text-center transition-all ${format === "qr-zip"
                     ? "border-gold bg-gold/10 text-foreground ring-1 ring-gold font-semibold"
                     : "border-border bg-card text-muted-foreground hover:bg-accent"
-                }`}
+                  }`}
               >
                 <QrCode className="h-5 w-5 mb-1.5 text-gold" />
                 <span className="text-xs">QR Codes Only</span>
-                <span className="text-[10px] text-muted-foreground">ZIP of 1024px PNGs</span>
+                <span className="text-[10px] text-muted-foreground">1024px PNG ZIP</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={isProcessing}
+                onClick={() => setFormat("nfc-csv")}
+                className={`flex flex-col items-center justify-center rounded-xl border p-3 text-center transition-all ${format === "nfc-csv"
+                    ? "border-gold bg-gold/10 text-foreground ring-1 ring-gold font-semibold"
+                    : "border-border bg-card text-muted-foreground hover:bg-accent"
+                  }`}
+              >
+                <Link2 className="h-5 w-5 mb-1.5 text-gold" />
+                <span className="text-xs">NFC Links CSV</span>
+                <span className="text-[10px] text-muted-foreground">Chip URL sheet</span>
               </button>
             </div>
           </div>
@@ -533,33 +540,6 @@ export function BulkCardDownloadModal({
             </Button>
           </div>
         </div>
-      </div>
-
-      {/* Hidden Staging Container for Off-Screen Rendering */}
-      <div
-        ref={stagingRef}
-        aria-hidden
-        style={{
-          position: "fixed",
-          left: "-10000px",
-          top: 0,
-          width: "384px",
-          height: "384px",
-          pointerEvents: "none",
-          opacity: 0,
-        }}
-      >
-        {stagingRecord && (
-          cardType === "instagram-design" ? (
-            <DesignCard design="instagram" code={stagingRecord.qr_code} url={permanentUrl(stagingRecord.qr_code)} />
-          ) : cardType === "social-design" ? (
-            <DesignCard design="social" code={stagingRecord.qr_code} url={permanentUrl(stagingRecord.qr_code)} />
-          ) : cardType === "google-design" ? (
-            <DesignCard design="google" code={stagingRecord.qr_code} url={permanentUrl(stagingRecord.qr_code)} />
-          ) : (
-            <MasterNfcCard code={stagingRecord.qr_code} url={permanentUrl(stagingRecord.qr_code)} />
-          )
-        )}
       </div>
     </div>
   );

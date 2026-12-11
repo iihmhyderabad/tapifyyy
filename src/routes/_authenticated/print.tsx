@@ -40,7 +40,10 @@ function NfcCard({ record }: { record: QrRecord }) {
 }
 
 async function exportCardPng(el: HTMLElement, qrCode: string) {
-  const dataUrl = await toPng(el, { pixelRatio: 3.125, backgroundColor: "#ffffff" });
+  const target = el.firstElementChild instanceof HTMLElement ? el.firstElementChild : el;
+  await document.fonts.ready;
+  await Promise.all(Array.from(target.querySelectorAll("img"), (img) => img.decode().catch(() => {})));
+  const dataUrl = await toPng(target, { width: 384, height: 384, pixelRatio: 3.125, backgroundColor: "#ffffff" });
   downloadDataUrl(dataUrl, `${qrCode}-nfc-card.png`);
 }
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { extractCardNumber } from "@/components/bulk-card-download-modal";
+import { BULK_EXPORT_PX, getBulkCardLayout } from "@/lib/bulk-card-renderer";
 import type { QrRecord } from "@/data/qr-queries";
 
 describe("Bulk / Range Download Logic", () => {
@@ -83,6 +84,20 @@ describe("Bulk / Range Download Logic", () => {
       expect(filtered).toHaveLength(51);
       expect(filtered[0]?.qr_code).toBe("GREV-050");
       expect(filtered[50]?.qr_code).toBe("GREV-100");
+    });
+  });
+
+  describe("getBulkCardLayout", () => {
+    it("provides valid in-bounds 1200x1200 slot geometry and artwork for every card type", () => {
+      for (const type of ["master-nfc", "google-design", "instagram-design", "social-design"] as const) {
+        const layout = getBulkCardLayout(type);
+        expect(layout.artworkUrl).toBeTruthy();
+        expect(layout.qr.size).toBeGreaterThan(0);
+        expect(layout.qr.x + layout.qr.size).toBeLessThanOrEqual(BULK_EXPORT_PX);
+        expect(layout.qr.y + layout.qr.size).toBeLessThanOrEqual(BULK_EXPORT_PX);
+        expect(layout.id.y).toBeGreaterThan(layout.qr.y + layout.qr.size);
+        expect(layout.id.y + layout.id.height).toBeLessThanOrEqual(BULK_EXPORT_PX);
+      }
     });
   });
 });
