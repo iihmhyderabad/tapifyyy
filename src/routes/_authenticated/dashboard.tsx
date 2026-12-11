@@ -12,6 +12,13 @@ import {
   type QrRecord,
   type QrStatus,
 } from "@/data/qr-queries";
+import { designRecordsQueryOptions } from "@/data/card-design-queries";
+import { cardDesigns, DESIGN_CARD_COUNT, designCodes } from "@/lib/card-designs";
+import {
+  normalizeSocialUrl,
+  parseSocialLinks,
+  serializeSocialLinks,
+} from "@/lib/social-links";
 import {
   copyToClipboard,
   downloadDataUrl,
@@ -42,7 +49,12 @@ export const Route = createFileRoute("/_authenticated/dashboard")({
       { name: "twitter:card", content: "summary" },
     ],
   }),
-  loader: ({ context }) => context.queryClient.ensureQueryData(qrRecordsQueryOptions),
+  loader: async ({ context }) => {
+    await Promise.all([
+      context.queryClient.ensureQueryData(qrRecordsQueryOptions),
+      context.queryClient.ensureQueryData(designRecordsQueryOptions("social")),
+    ]);
+  },
   component: DashboardPage,
 });
 
@@ -128,7 +140,11 @@ function StatCard({
 function DashboardPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { data: records } = useSuspenseQuery(qrRecordsQueryOptions);
+  const { data: legacyRecords } = useSuspenseQuery(qrRecordsQueryOptions);
+  const { data: socialRecords } = useSuspenseQuery(designRecordsQueryOptions("social"));
+
+  const [section, setSection] = useState<"google" | "social">("google");
+  const records = section === "social" ? socialRecords : legacyRecords;
 
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<"all" | QrStatus>("all");
@@ -138,9 +154,13 @@ function DashboardPage() {
   const [addUrl, setAddUrl] = useState("");
   const [addError, setAddError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [generatingSocial, setGeneratingSocial] = useState(false);
   const [editing, setEditing] = useState<QrRecord | null>(null);
   const [editName, setEditName] = useState("");
   const [editUrl, setEditUrl] = useState("");
+  const [editGoogleUrl, setEditGoogleUrl] = useState("");
+  const [editInstagramUrl, setEditInstagramUrl] = useState("");
+  const [editWhatsappUrl, setEditWhatsappUrl] = useState("");
   const [editError, setEditError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [previewingId, setPreviewingId] = useState<string | null>(null);
@@ -211,32 +231,93 @@ function DashboardPage() {
 
   function refresh() {
     queryClient.invalidateQueries({ queryKey: ["qr-records"] });
+    queryClient.invalidateQueries({ queryKey: ["card-designs"] });
   }
 
   function openEdit(record: QrRecord) {
     setEditing(record);
     setEditName(record.client_name);
-    setEditUrl(record.destination_url ?? "");
+    if (section === "social") {
+      const parsed = parseSocialLinks(record.destination_url);
+      setEditGoogleUrl(parsed.google ?? "");
+      setEditInstagramUrl(parsed.instagram ?? "");
+      setEditWhatsappUrl(parsed.whatsapp ?? "");
+    } else {
+      setEditUrl(record.destination_url ?? "");
+    }
     setEditError(null);
+  }
+
+  async function handleGenerateSocialCards() {
+    setGeneratingSocial(true);
+    try {
+      const { error } = await supabase
+        .from("qr_records")
+        .upsert(
+          designCodes("social").map((qr_code) => ({
+            qr_code,
+            client_name: cardDesigns.social.name,
+            is_active: true,
+          })),
+          { onConflict: "qr_code", ignoreDuplicates: true },
+        );
+      if (error) throw error;
+      refresh();
+      toast.success(`${DESIGN_CARD_COUNT} All-in-One Socials cards ready`);
+    } catch {
+      toast.error("Could not generate All-in-One Socials cards. Please try again.");
+    } finally {
+      setGeneratingSocial(false);
+    }
   }
 
   async function handleSave(e: FormEvent) {
     e.preventDefault();
     if (!editing) return;
     const nameError = editName.trim() ? null : "Client / business name is required.";
-    const urlError = validateDestinationUrl(editUrl);
-    const err = nameError ?? urlError;
-    if (err) {
-      setEditError(err);
+    if (nameError) {
+      setEditError(nameError);
       return;
     }
+
+    let nextDestination: string | null = null;
+    if (section === "social") {
+      const gRes = normalizeSocialUrl("google", editGoogleUrl);
+      if (!gRes.ok) {
+        setEditError(gRes.error);
+        return;
+      }
+      const iRes = normalizeSocialUrl("instagram", editInstagramUrl);
+      if (!iRes.ok) {
+        setEditError(iRes.error);
+        return;
+      }
+      const wRes = normalizeSocialUrl("whatsapp", editWhatsappUrl);
+      if (!wRes.ok) {
+        setEditError(wRes.error);
+        return;
+      }
+      nextDestination = serializeSocialLinks({
+        google: gRes.value ?? undefined,
+        instagram: iRes.value ?? undefined,
+        whatsapp: wRes.value ?? undefined,
+      });
+    } else {
+      const urlError = validateDestinationUrl(editUrl);
+      if (urlError) {
+        setEditError(urlError);
+        return;
+      }
+      nextDestination = sanitizeDestination(editUrl);
+    }
+
     setSaving(true);
     try {
       const { data, error } = await supabase
         .from("qr_records")
         .update({
           client_name: editName.trim(),
-          destination_url: sanitizeDestination(editUrl),
+          destination_url: nextDestination,
         })
         .eq("id", editing.id)
         .select("*")
@@ -418,13 +499,45 @@ function DashboardPage() {
       </header>
 
       <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
+        {/* Section Switcher */}
+        <div className="mb-6 flex flex-wrap gap-2" role="tablist" aria-label="Dashboard card collection">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={section === "google"}
+            className={section === "google" ? "btn-gold" : "btn-outline"}
+            onClick={() => {
+              setSection("google");
+              setPreviewingId(null);
+              setEditing(null);
+            }}
+          >
+            Google Review Cards ({legacyRecords.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={section === "social"}
+            className={section === "social" ? "btn-gold" : "btn-outline"}
+            onClick={() => {
+              setSection("social");
+              setPreviewingId(null);
+              setEditing(null);
+            }}
+          >
+            All-in-One Socials Cards ({socialRecords.length})
+          </button>
+        </div>
+
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <h1 className="font-display text-3xl font-bold text-foreground">
-              Google Review Cards
+              {section === "social" ? "All-in-One Socials Cards" : "Google Review Cards"}
             </h1>
             <p className="mt-1 text-sm text-muted-foreground">
-              Printed QR codes stay the same — you can change where they lead at any time.
+              {section === "social"
+                ? "3-in-1 Socials cards linking Google Review, Instagram, and WhatsApp from a single QR or NFC tap."
+                : "Printed QR codes stay the same — you can change where they lead at any time."}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -442,21 +555,35 @@ function DashboardPage() {
               type="button"
               className="btn-outline flex items-center gap-1.5 text-xs py-2 px-3"
               onClick={() => setBulkModalOpen(true)}
+              disabled={records.length === 0}
               title="Download cards or QR codes in bulk or custom ranges"
             >
               <SlidersHorizontal className="h-3.5 w-3.5 text-gold" />
               <span>Bulk / Range Download</span>
             </button>
-            <button
-              type="button"
-              className="btn-gold"
-              onClick={() => {
-                setAddError(null);
-                setAddOpen(true);
-              }}
-            >
-              + Add QR codes
-            </button>
+            {section === "social" ? (
+              socialRecords.length < DESIGN_CARD_COUNT && (
+                <button
+                  type="button"
+                  className="btn-gold"
+                  disabled={generatingSocial}
+                  onClick={handleGenerateSocialCards}
+                >
+                  {generatingSocial ? "Generating…" : `+ Generate ${DESIGN_CARD_COUNT} All-in-One cards`}
+                </button>
+              )
+            ) : (
+              <button
+                type="button"
+                className="btn-gold"
+                onClick={() => {
+                  setAddError(null);
+                  setAddOpen(true);
+                }}
+              >
+                + Add QR codes
+              </button>
+            )}
           </div>
         </div>
 
@@ -530,8 +657,36 @@ function DashboardPage() {
                         {record.qr_code}
                       </td>
                       <td className="px-4 py-3 text-foreground">{record.client_name}</td>
-                      <td className="max-w-[240px] px-4 py-3">
-                        {record.destination_url ? (
+                      <td className="max-w-[260px] px-4 py-3">
+                        {section === "social" ? (
+                          (() => {
+                            const links = parseSocialLinks(record.destination_url);
+                            const entries = [
+                              links.google ? { label: "1. Google", href: links.google } : null,
+                              links.instagram ? { label: "2. Instagram", href: links.instagram } : null,
+                              links.whatsapp ? { label: "3. WhatsApp", href: links.whatsapp } : null,
+                            ].filter((item): item is { label: string; href: string } => item !== null);
+
+                            return entries.length > 0 ? (
+                              <div className="flex flex-wrap gap-1.5">
+                                {entries.map((item) => (
+                                  <a
+                                    key={item.label}
+                                    href={item.href}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    title={item.href}
+                                    className="inline-flex items-center rounded-md border border-border bg-secondary px-2 py-0.5 text-xs font-medium text-gold-deep hover:underline"
+                                  >
+                                    {item.label}
+                                  </a>
+                                ))}
+                              </div>
+                            ) : (
+                              <span className="text-muted-foreground italic">Awaiting links</span>
+                            );
+                          })()
+                        ) : record.destination_url ? (
                           <a
                             href={record.destination_url}
                             target="_blank"
@@ -626,23 +781,68 @@ function DashboardPage() {
               placeholder="e.g. Bella Italia Restaurant"
             />
           </div>
-          <div>
-            <label className="field-label" htmlFor="edit-url">
-              Google Review URL (destination)
-            </label>
-            <input
-              id="edit-url"
-              type="url"
-              className="field-input"
-              value={editUrl}
-              onChange={(e) => setEditUrl(e.target.value)}
-              placeholder="https://g.page/r/…"
-            />
-            <p className="mt-1.5 text-xs text-muted-foreground">
-              Must be an http:// or https:// link. Leave empty to keep this QR
-              awaiting a destination.
-            </p>
-          </div>
+          {section === "social" ? (
+            <div className="space-y-3">
+              <div>
+                <label className="field-label" htmlFor="edit-social-google">
+                  1. Google Review URL
+                </label>
+                <input
+                  id="edit-social-google"
+                  type="url"
+                  className="field-input"
+                  value={editGoogleUrl}
+                  onChange={(e) => setEditGoogleUrl(e.target.value)}
+                  placeholder="https://g.page/r/…"
+                />
+              </div>
+              <div>
+                <label className="field-label" htmlFor="edit-social-instagram">
+                  2. Instagram URL or @username
+                </label>
+                <input
+                  id="edit-social-instagram"
+                  className="field-input"
+                  value={editInstagramUrl}
+                  onChange={(e) => setEditInstagramUrl(e.target.value)}
+                  placeholder="https://instagram.com/… or @handle"
+                />
+              </div>
+              <div>
+                <label className="field-label" htmlFor="edit-social-whatsapp">
+                  3. WhatsApp URL or number
+                </label>
+                <input
+                  id="edit-social-whatsapp"
+                  className="field-input"
+                  value={editWhatsappUrl}
+                  onChange={(e) => setEditWhatsappUrl(e.target.value)}
+                  placeholder="https://wa.me/… or +919876543210"
+                />
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Leave all three empty to reset this card to awaiting activation.
+              </p>
+            </div>
+          ) : (
+            <div>
+              <label className="field-label" htmlFor="edit-url">
+                Google Review URL (destination)
+              </label>
+              <input
+                id="edit-url"
+                type="url"
+                className="field-input"
+                value={editUrl}
+                onChange={(e) => setEditUrl(e.target.value)}
+                placeholder="https://g.page/r/…"
+              />
+              <p className="mt-1.5 text-xs text-muted-foreground">
+                Must be an http:// or https:// link. Leave empty to keep this QR
+                awaiting a destination.
+              </p>
+            </div>
+          )}
           {editError && (
             <p className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
               {editError}
@@ -855,9 +1055,9 @@ function DashboardPage() {
       <BulkCardDownloadModal
         open={bulkModalOpen}
         onClose={() => setBulkModalOpen(false)}
-        title="Google Review Cards"
+        title={section === "social" ? "All-in-One Socials Cards" : "Google Review Cards"}
         records={records}
-        cardType="master-nfc"
+        cardType={section === "social" ? "social-design" : "master-nfc"}
       />
     </div>
   );
